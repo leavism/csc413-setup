@@ -125,6 +125,8 @@ install_on_mac() {
   say "Java 25"
   if java_is_ready; then
     ok "already there"
+  elif link_brew_java; then
+    ok "linked"
   else
     echo "  This step may ask for the password of this Mac again."
     brew install --cask temurin@25
@@ -146,6 +148,19 @@ install_on_mac() {
   else
     install_gh
   fi
+}
+
+# Homebrew's own openjdk@25 stays hidden from the terminal until it is linked like this.
+link_brew_java() {
+  local jdk
+  jdk="$(brew --prefix)/opt/openjdk@25/libexec/openjdk.jdk"
+  [ -d "$jdk" ] || return 1
+  echo "  Homebrew's openjdk@25 is on this Mac, but the terminal cannot find it yet. Linking it."
+  echo "  This step may ask for the password of this Mac."
+  sudo mkdir -p /Library/Java/JavaVirtualMachines
+  sudo ln -sfn "$jdk" /Library/Java/JavaVirtualMachines/openjdk-25.jdk
+  hash -r
+  java_is_ready
 }
 
 # Straight from GitHub, because Homebrew has no finished copy for Intel Macs or for macOS 14 and older.
