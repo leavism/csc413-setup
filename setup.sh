@@ -99,6 +99,8 @@ ask_github_name() {
 install_on_mac() {
   export HOMEBREW_NO_ASK=1 HOMEBREW_NO_ENV_HINTS=1
 
+  local brew_on_path=no
+  if have brew; then brew_on_path=yes; fi
   say "Homebrew, the program that installs the others"
   if load_brew; then
     ok "already there"
@@ -115,7 +117,7 @@ install_on_mac() {
   # New terminals have to find Homebrew too.
   local profile="$HOME/.zprofile"
   case "$SHELL" in */bash) profile="$HOME/.bash_profile" ;; esac
-  if ! grep -qs 'brew shellenv' "$profile"; then
+  if [ "$brew_on_path" = no ] && ! grep -qs 'brew shellenv' "$profile"; then
     printf '\neval "$(%s/bin/brew shellenv)"\n' "$(brew --prefix)" >> "$profile"
   fi
 
@@ -129,7 +131,12 @@ install_on_mac() {
     ok "linked"
   else
     echo "  This step may ask for the password of this Mac again."
-    brew install --cask temurin@25
+    if brew list --cask temurin@25 >/dev/null 2>&1; then
+      # Homebrew remembers this one, but it does not work. A plain install would skip it.
+      brew reinstall --cask temurin@25
+    else
+      brew install --cask temurin@25
+    fi
   fi
 
   say "VS Code"
@@ -195,7 +202,7 @@ check() {
   elif java_is_installed; then
     missing java "Java: it is there, but it is older than 25 or does not work ($(command -v javac)${JAVA_HOME:+, JAVA_HOME is $JAVA_HOME})"
   else
-    missing java "Java 25"
+    missing java "Java 25${JAVA_HOME:+ (JAVA_HOME is $JAVA_HOME)}"
   fi
 
   if find_code && have code; then ok "VS Code"; else missing vscode "VS Code, or its terminal command code"; fi
