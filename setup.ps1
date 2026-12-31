@@ -97,7 +97,7 @@
         if (Have 'git') { Ok 'already there' } else { Install 'Git.Git' }
 
         Say 'Java 25'
-        if ((Get-JavaVersion) -ge 25) { Ok 'already there' } else { Install 'EclipseAdoptium.Temurin.25.JDK' }
+        if ((Get-JavaVersion) -eq 25) { Ok 'already there' } else { Install 'EclipseAdoptium.Temurin.25.JDK' }
 
         Say 'VS Code'
         if (Have 'code') { Ok 'already there' } else { Install 'Microsoft.VisualStudioCode' }
@@ -118,11 +118,16 @@
         if (Have 'git') { Ok "$(git --version)" } else { Missing 'git' 'Git' }
 
         $state.Java = Get-JavaVersion
-        if ($state.Java -ge 25) {
+        # The course uses Java 25 LTS, so a newer version does not count either.
+        if ($state.Java -eq 25) {
             Ok "Java $($state.Java) compiles and runs a program"
         } elseif (Have 'javac') {
             $where = (Get-Command javac -CommandType Application | Select-Object -First 1).Source
-            Missing 'java' "Java: it is there, but it is older than 25 or does not work ($where)"
+            if ($state.Java -gt 0) {
+                Missing 'java' "Java: this terminal uses version $($state.Java), and the course needs Java 25 ($where)"
+            } else {
+                Missing 'java' "Java: it is there, but it is very old or does not work ($where)"
+            }
         } else {
             Missing 'java' 'Java 25'
         }

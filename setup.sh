@@ -15,6 +15,8 @@ SYSTEM=""
 GITHUB_NAME=""
 JAVA_FOUND=""
 CODE=""
+PROFILE=""
+MAC_JAVAS="/Library/Java/JavaVirtualMachines"
 
 say()     { printf '\n%s\n' "$1"; }
 ok()      { printf '  ok       %s\n' "$1"; }
@@ -33,9 +35,10 @@ java_version() {
   rm -rf "$dir"
 }
 
+# The course uses Java 25 LTS, so a newer version does not count either.
 java_is_ready() {
   JAVA_FOUND="$(java_version)"
-  [ -n "$JAVA_FOUND" ] && [ "$JAVA_FOUND" -ge 25 ] 2>/dev/null
+  [ "$JAVA_FOUND" = 25 ]
 }
 
 # Every Mac has a file called javac, also when Java is not installed, so ask macOS itself.
@@ -124,10 +127,10 @@ install_on_mac() {
     fi
   fi
   # New terminals have to find Homebrew too.
-  local profile="$HOME/.zprofile"
-  case "$SHELL" in */bash) profile="$HOME/.bash_profile" ;; esac
-  if [ "$brew_on_path" = no ] && ! grep -qs 'brew shellenv' "$profile"; then
-    printf '\neval "$(%s/bin/brew shellenv)"\n' "$(brew --prefix)" >> "$profile"
+  PROFILE="$HOME/.zprofile"
+  case "$SHELL" in */bash) PROFILE="$HOME/.bash_profile" ;; esac
+  if [ "$brew_on_path" = no ] && ! grep -qs 'brew shellenv' "$PROFILE"; then
+    printf '\neval "$(%s/bin/brew shellenv)"\n' "$(brew --prefix)" >> "$PROFILE"
   fi
 
   say "Git"
@@ -138,6 +141,8 @@ install_on_mac() {
     ok "already there"
   elif link_brew_java; then
     ok "linked"
+  elif use_java_25; then
+    ok "already there, and now the terminal uses it"
   else
     echo "  This step may ask for the password of this Mac again."
     if brew list --cask temurin@25 >/dev/null 2>&1; then
@@ -146,6 +151,8 @@ install_on_mac() {
     else
       brew install --cask temurin@25
     fi
+    hash -r
+    java_is_ready || use_java_25
   fi
 
   say "VS Code"
@@ -173,10 +180,32 @@ link_brew_java() {
   [ -d "$jdk" ] || return 1
   echo "  Homebrew's openjdk@25 is on this Mac, but the terminal cannot find it yet. Linking it."
   echo "  This step may ask for the password of this Mac."
-  sudo mkdir -p /Library/Java/JavaVirtualMachines
-  sudo ln -sfn "$jdk" /Library/Java/JavaVirtualMachines/openjdk-25.jdk
+  sudo mkdir -p "$MAC_JAVAS"
+  sudo ln -sfn "$jdk" "$MAC_JAVAS/openjdk-25.jdk"
   hash -r
   java_is_ready
+}
+
+# A Mac with several versions of Java uses the newest one. This makes the terminal use
+# Java 25 instead, now and in new windows. The other versions stay installed.
+use_java_25() {
+  local home old_home="${JAVA_HOME:-}" old_path="$PATH"
+  for home in "$MAC_JAVAS"/*25*.jdk/Contents/Home; do
+    [ -x "$home/bin/javac" ] || continue
+    export JAVA_HOME="$home" PATH="$home/bin:$old_path"
+    hash -r
+    if java_is_ready; then
+      if ! grep -qsF "$home" "$PROFILE"; then
+        { printf '\n# CSC 413 uses Java 25\nexport JAVA_HOME="%s"\nexport PATH="$JAVA_HOME/bin:$PATH"\n' "$home" >> "$PROFILE"; } 2>/dev/null ||
+          echo "  Could not change $PROFILE, so a new window may use the other Java again."
+      fi
+      return 0
+    fi
+  done
+  if [ -n "$old_home" ]; then JAVA_HOME="$old_home"; else unset JAVA_HOME; fi
+  PATH="$old_path"
+  hash -r
+  return 1
 }
 
 # Straight from GitHub, because Homebrew has no finished copy for Intel Macs or for macOS 14 and older.
@@ -265,7 +294,7 @@ install_ubuntu_java() {
   fi
   hash -r
   if java_is_ready; then return; fi
-  # An older Java was picked by hand on this computer. Pick the new one.
+  # This computer uses another version of Java. Pick 25. The other one stays installed.
   for tool in java javac; do
     name="$(ls -d /usr/lib/jvm/*25*/bin/$tool 2>/dev/null | head -n 1)"
     if [ -n "$name" ]; then sudo update-alternatives --set "$tool" "$name"; fi
@@ -313,9 +342,9 @@ check() {
   if java_is_ready; then
     ok "Java $JAVA_FOUND compiles and runs a program"
   elif [ -n "$JAVA_FOUND" ]; then
-    missing java "Java: this terminal uses version $JAVA_FOUND, and the course needs 25 or newer"
+    missing java "Java: this terminal uses version $JAVA_FOUND, and the course needs Java 25"
   elif java_is_installed; then
-    missing java "Java: it is there, but it is older than 25 or does not work ($(command -v javac)${JAVA_HOME:+, JAVA_HOME is $JAVA_HOME})"
+    missing java "Java: it is there, but it is very old or does not work ($(command -v javac)${JAVA_HOME:+, JAVA_HOME is $JAVA_HOME})"
   else
     missing java "Java 25${JAVA_HOME:+ (JAVA_HOME is $JAVA_HOME)}"
   fi
