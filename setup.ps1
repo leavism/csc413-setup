@@ -96,8 +96,8 @@
         Say 'Git'
         if (Have 'git') { Ok 'already there' } else { Install 'Git.Git' }
 
-        Say 'Java 21'
-        if ((Get-JavaVersion) -ge 21) { Ok 'already there' } else { Install 'EclipseAdoptium.Temurin.21.JDK' }
+        Say 'Java 25'
+        if ((Get-JavaVersion) -ge 25) { Ok 'already there' } else { Install 'EclipseAdoptium.Temurin.25.JDK' }
 
         Say 'VS Code'
         if (Have 'code') { Ok 'already there' } else { Install 'Microsoft.VisualStudioCode' }
@@ -118,13 +118,13 @@
         if (Have 'git') { Ok "$(git --version)" } else { Missing 'git' 'Git' }
 
         $state.Java = Get-JavaVersion
-        if ($state.Java -ge 21) {
+        if ($state.Java -ge 25) {
             Ok "Java $($state.Java) compiles and runs a program"
         } elseif (Have 'javac') {
             $where = (Get-Command javac -CommandType Application | Select-Object -First 1).Source
-            Missing 'java' "Java: it is there, but it is older than 21 or does not work ($where)"
+            Missing 'java' "Java: it is there, but it is older than 25 or does not work ($where)"
         } else {
-            Missing 'java' 'Java 21'
+            Missing 'java' 'Java 25'
         }
 
         if (Have 'code') { Ok 'VS Code' } else { Missing 'vscode' 'VS Code, or its terminal command code' }

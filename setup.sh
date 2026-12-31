@@ -35,7 +35,7 @@ java_version() {
 
 java_is_ready() {
   JAVA_FOUND="$(java_version)"
-  [ -n "$JAVA_FOUND" ] && [ "$JAVA_FOUND" -ge 21 ] 2>/dev/null
+  [ -n "$JAVA_FOUND" ] && [ "$JAVA_FOUND" -ge 25 ] 2>/dev/null
 }
 
 # Every Mac has a file called javac, also when Java is not installed, so ask macOS itself.
@@ -122,12 +122,12 @@ install_on_mac() {
   say "Git"
   if git --version >/dev/null 2>&1; then ok "already there"; else brew install git; fi
 
-  say "Java 21"
+  say "Java 25"
   if java_is_ready; then
     ok "already there"
   else
     echo "  This step may ask for the password of this Mac again."
-    brew install --cask temurin@21
+    brew install --cask temurin@25
   fi
 
   say "VS Code"
@@ -176,11 +176,11 @@ check() {
   if java_is_ready; then
     ok "Java $JAVA_FOUND compiles and runs a program"
   elif [ -n "$JAVA_FOUND" ]; then
-    missing java "Java: this terminal uses version $JAVA_FOUND, and the course needs 21 or newer"
+    missing java "Java: this terminal uses version $JAVA_FOUND, and the course needs 25 or newer"
   elif java_is_installed; then
-    missing java "Java: it is there, but it is older than 21 or does not work ($(command -v javac)${JAVA_HOME:+, JAVA_HOME is $JAVA_HOME})"
+    missing java "Java: it is there, but it is older than 25 or does not work ($(command -v javac)${JAVA_HOME:+, JAVA_HOME is $JAVA_HOME})"
   else
-    missing java "Java 21"
+    missing java "Java 25"
   fi
 
   if find_code && have code; then ok "VS Code"; else missing vscode "VS Code, or its terminal command code"; fi
