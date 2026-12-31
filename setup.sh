@@ -1,11 +1,11 @@
 #!/bin/bash
 #
-# CSC 413, Spring 2027: sets up a Mac for the course, then checks it.
+# CSC 413, Spring 2027: sets up a Mac or an Ubuntu computer for the course, then checks it.
 #
 # It installs only what is missing, so it is safe to run again at any time.
 # At the end it prints one line that starts with CSC413. Paste that line into Canvas.
 #
-# On Linux it installs nothing. It checks what is there and says what is missing.
+# It installs on Ubuntu too. On any other Linux it only checks and says what is missing.
 # On Windows, use setup.ps1 instead.
 
 GH_VERSION="2.108.0"
@@ -71,6 +71,15 @@ load_brew() {
 
 # ---- Your GitHub account ----
 
+# Ubuntu comes with wget and without curl.
+web_status() {
+  if have curl; then
+    curl -s -m 20 -o /dev/null -w '%{http_code}' "$1"
+  else
+    wget -S -T 20 -t 1 -O /dev/null "$1" 2>&1 | awk '$1 ~ /^HTTP/ { code = $2 } END { print code }'
+  fi
+}
+
 ask_github_name() {
   local answer status tries=0
   say "What is your GitHub username? It is the name in github.com/NAME, not your email address."
@@ -84,7 +93,7 @@ ask_github_name() {
       echo "  That does not look like a username. It has only letters, digits and hyphens."
       continue
     fi
-    status="$(curl -s -m 20 -o /dev/null -w '%{http_code}' "https://api.github.com/users/$answer")"
+    status="$(web_status "https://api.github.com/users/$answer")"
     if [ "$status" = "404" ]; then
       echo "  GitHub has no account called $answer. Check the spelling, or make the account at https://github.com/signup"
       continue
@@ -183,6 +192,112 @@ install_gh() {
   rm -rf "$dir"
 }
 
+# ---- Installing on Ubuntu ----
+
+# Prints one value from the file that says which Linux this is.
+linux_info() {
+  # shellcheck source=/dev/null
+  ( . /etc/os-release 2>/dev/null; eval "printf '%s' \"\${$1:-}\"" )
+}
+
+# The timeout waits for Ubuntu's own updates, which lock the installer while they run.
+apt_update() { sudo apt-get -q -o DPkg::Lock::Timeout=300 update; }
+apt_install() {
+  sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+    apt-get -q -y -o DPkg::Lock::Timeout=300 install "$@"
+}
+
+install_on_ubuntu() {
+  local tool package packages=""
+  echo
+  echo "It asks for the password that you log in to this computer with."
+  echo "Nothing appears while you type it. That is normal."
+
+  say "Git, the SQLite shell and two small download tools"
+  for tool in git:git sqlite3:sqlite3 curl:curl gpg:gnupg; do
+    package="${tool#*:}"
+    if ! have "${tool%%:*}"; then packages="$packages $package"; fi
+  done
+  if [ -z "$packages" ]; then
+    ok "already there"
+  else
+    apt_update
+    # shellcheck disable=SC2086
+    apt_install $packages
+  fi
+
+  say "Java 25"
+  if java_is_ready; then ok "already there"; else install_ubuntu_java; fi
+
+  say "VS Code"
+  if find_code; then ok "already there"; else install_ubuntu_code; find_code; fi
+
+  say "The Java extensions for VS Code"
+  if has_java_pack; then ok "already there"; elif [ -n "$CODE" ]; then "$CODE" --install-extension vscjava.vscode-java-pack; fi
+
+  say "The GitHub command line tool"
+  if have gh; then ok "already there"; else install_ubuntu_gh; fi
+}
+
+has_java_25_files() { ls -d /usr/lib/jvm/*25*/bin/javac >/dev/null 2>&1; }
+
+# Temurin has its own package source. When it has nothing for this version of Ubuntu,
+# or cannot be reached, Ubuntu's own copy of Java 25 does the same job.
+install_ubuntu_java() {
+  local site="https://packages.adoptium.net/artifactory" name key tool
+  name="$(linux_info UBUNTU_CODENAME)"
+  key="$(mktemp)" || return
+  if ! has_java_25_files &&
+    curl -fsL -m 30 -o /dev/null "$site/deb/dists/$name/Release" &&
+    curl -fsL -m 30 -o "$key" "$site/api/gpg/key/public"; then
+    sudo install -m 644 "$key" /usr/share/keyrings/adoptium.asc
+    echo "deb [signed-by=/usr/share/keyrings/adoptium.asc] $site/deb $name main" |
+      sudo tee /etc/apt/sources.list.d/adoptium.list >/dev/null
+    apt_update
+    apt_install temurin-25-jdk
+  fi
+  rm -f "$key"
+  hash -r
+  if ! has_java_25_files; then
+    echo "  Temurin is not available here, so this uses Ubuntu's own copy of Java 25."
+    apt_update
+    apt_install openjdk-25-jdk
+  fi
+  hash -r
+  if java_is_ready; then return; fi
+  # An older Java was picked by hand on this computer. Pick the new one.
+  for tool in java javac; do
+    name="$(ls -d /usr/lib/jvm/*25*/bin/$tool 2>/dev/null | head -n 1)"
+    if [ -n "$name" ]; then sudo update-alternatives --set "$tool" "$name"; fi
+  done
+}
+
+# These are Microsoft's own steps for Ubuntu. VS Code updates itself through them.
+install_ubuntu_code() {
+  local key
+  key="$(mktemp)" || return
+  if curl -fsL -m 30 https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > "$key" && [ -s "$key" ]; then
+    sudo install -m 644 "$key" /usr/share/keyrings/microsoft.gpg
+    printf '%s\n' "Types: deb" "URIs: https://packages.microsoft.com/repos/code" "Suites: stable" \
+      "Components: main" "Architectures: amd64,arm64,armhf" "Signed-By: /usr/share/keyrings/microsoft.gpg" |
+      sudo tee /etc/apt/sources.list.d/vscode.sources >/dev/null
+    apt_update
+    apt_install code
+  fi
+  rm -f "$key"
+}
+
+# Straight from GitHub, because Ubuntu's own copy is much older.
+install_ubuntu_gh() {
+  local dir name
+  name="gh_${GH_VERSION}_linux_$(dpkg --print-architecture).deb"
+  dir="$(mktemp -d)" || return
+  chmod 755 "$dir"
+  curl -fsSL -o "$dir/$name" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${name}" &&
+    apt_install "$dir/$name"
+  rm -rf "$dir"
+}
+
 # ---- The check ----
 
 check() {
@@ -227,7 +342,11 @@ report() {
   echo
   echo "    $line"
   echo
-  if have pbcopy && printf '%s' "$line" | pbcopy; then echo "It is copied already. In Canvas, press Cmd+V."; fi
+  if have pbcopy && printf '%s' "$line" | pbcopy; then
+    echo "It is copied already. In Canvas, press Cmd+V."
+  elif [ "${SYSTEM#mac}" = "$SYSTEM" ]; then
+    echo "Select the line with the mouse and press Ctrl+Shift+C. In Canvas, press Ctrl+V."
+  fi
 }
 
 main() {
@@ -242,7 +361,15 @@ main() {
         echo "This is Linux inside Windows. The course uses Windows itself, so open PowerShell and use the Windows command."
         return 1
       fi
-      SYSTEM="linux" ;;
+      SYSTEM="linux"
+      case " $(linux_info ID) $(linux_info ID_LIKE) " in
+        *" ubuntu "*)
+          if [ "$(id -u)" = 0 ]; then
+            echo "Run this as yourself, without sudo. It asks for your password when it needs it."
+            return 1
+          fi
+          SYSTEM="$(linux_info ID)-$(linux_info VERSION_ID | cut -d. -f1)" ;;
+      esac ;;
     *)
       echo "On Windows, open PowerShell and use the Windows command from the page."
       return 1 ;;
@@ -250,11 +377,11 @@ main() {
 
   echo "CSC 413 setup. It installs only what is missing, and you can run it again at any time."
   ask_github_name
-  if [ "$SYSTEM" = "linux" ]; then
-    say "On Linux this only checks. Install what is missing with your own package manager."
-  else
-    install_on_mac
-  fi
+  case "$SYSTEM" in
+    mac*) install_on_mac ;;
+    linux) say "On this Linux it only checks. Install what is missing with your own package manager." ;;
+    *) install_on_ubuntu ;;
+  esac
   check
   report
 }
