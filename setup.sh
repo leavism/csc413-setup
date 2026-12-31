@@ -242,8 +242,8 @@ install_on_ubuntu() {
   echo "It asks for the password that you log in to this computer with."
   echo "Nothing appears while you type it. That is normal."
 
-  say "Git, the SQLite shell and two small download tools"
-  for tool in git:git sqlite3:sqlite3 curl:curl gpg:gnupg; do
+  say "Git, the SQLite shell and three small helper tools"
+  for tool in git:git sqlite3:sqlite3 curl:curl gpg:gnupg xclip:xclip; do
     package="${tool#*:}"
     if ! have "${tool%%:*}"; then packages="$packages $package"; fi
   done
@@ -373,6 +373,8 @@ report() {
   echo
   if have pbcopy && printf '%s' "$line" | pbcopy; then
     echo "It is copied already. In Canvas, press Cmd+V."
+  elif have xclip && printf '%s' "$line" | xclip -selection clipboard >/dev/null 2>&1; then
+    echo "It is copied already. In Canvas, press Ctrl+V."
   elif [ "${SYSTEM#mac}" = "$SYSTEM" ]; then
     echo "Select the line with the mouse and press Ctrl+Shift+C. In Canvas, press Ctrl+V."
   fi
