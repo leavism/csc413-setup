@@ -1,0 +1,154 @@
+# Runs the setup scripts on fresh computers, the way a student does, and checks the line for Canvas.
+#
+# Each computer runs the script twice. The first time it skips VS Code. The second time it
+# installs VS Code, which also shows that the script is safe to run again.
+#
+# GitHub's Mac and Windows computers come with Java, gh and more, so those are removed first.
+# Nobody sits at these computers. Password prompts, Windows' "allow changes" windows and
+# pasting into Canvas still have to be tried by hand.
+
+name: Check the setup scripts
+
+on:
+  push:
+    paths: [setup.sh, setup.ps1, .github/workflows/check-setup.yml]
+  workflow_dispatch:
+  schedule:
+    # Mondays in January, 7 AM in San Francisco, so that a broken download shows up before class starts.
+    - cron: '0 15 * 1 1'
+
+permissions:
+  contents: read
+
+env:
+  # GitHub's own example account.
+  STUDENT: octocat
+  # The same pattern as in the Canvas quiz.
+  READY: '^ *CSC413 READY github=[A-Za-z0-9-]+ system=[a-z0-9-]+ java=25 *$'
+
+jobs:
+  ubuntu:
+    name: Ubuntu ${{ matrix.version }} (${{ matrix.chip }})
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['24.04', '26.04']
+        chip: [intel, arm]
+    runs-on: ${{ matrix.chip == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a clean Ubuntu with a regular user
+        run: |
+          docker run -d --name student -v "$PWD:/repo:ro" ubuntu:${{ matrix.version }} sleep infinity
+          # Ubuntu Desktop has these, and the small Ubuntu image does not.
+          docker exec student bash -c '
+            apt-get -q update &&
+            apt-get -q -y install sudo wget ca-certificates libasound2t64 &&
+            useradd -m -s /bin/bash student &&
+            echo "student ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/student'
+      - name: Run it without VS Code
+        run: |
+          printf '%s\nn\n' "$STUDENT" |
+            docker exec -i -u student -w /home/student student /bin/bash -c "$(cat setup.sh)" 2>&1 | tee first.log
+          grep -Eq "$READY" first.log
+          grep -q 'note     No VS Code' first.log
+      - name: Run it again with VS Code
+        run: |
+          printf '%s\n\n' "$STUDENT" |
+            docker exec -i -u student -w /home/student student /bin/bash -c "$(cat setup.sh)" 2>&1 | tee second.log
+          grep -Eq "$READY" second.log
+          grep -q 'ok       VS Code' second.log
+          grep -q 'ok       The Java extensions' second.log
+
+  mac:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'macOS 26 (Apple chip)', os: macos-26 }
+          - { name: 'macOS 15 (Apple chip)', os: macos-15 }
+          - { name: 'macOS 26 (Intel chip)', os: macos-26-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take away what a student's Mac does not have
+        run: |
+          for folder in /opt/homebrew /usr/local/Homebrew; do
+            if [ -d "$folder" ]; then sudo mv "$folder" "$folder-away"; fi
+          done
+          sudo rm -f /usr/local/bin/brew /usr/local/bin/gh /usr/local/bin/code
+          sudo rm -rf /Library/Java/JavaVirtualMachines/*
+          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin bash -c '
+            for tool in brew gh code; do if command -v $tool; then echo "$tool is still here"; exit 1; fi; done
+            if /usr/libexec/java_home; then echo "Java is still here"; exit 1; fi'
+      # env -i hides the settings that GitHub adds. The path is the one that a new Mac has.
+      - name: Run it without VS Code
+        run: |
+          printf '%s\nn\n' "$STUDENT" |
+            env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh TERM=xterm PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+              /bin/bash -c "$(cat setup.sh)" 2>&1 | tee first.log
+          grep -Eq "$READY" first.log
+          grep -q 'note     No VS Code' first.log
+      - name: Run it again with VS Code
+        run: |
+          printf '%s\n\n' "$STUDENT" |
+            env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh TERM=xterm PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+              /bin/bash -c "$(cat setup.sh)" 2>&1 | tee second.log
+          grep -Eq "$READY" second.log
+          grep -q 'ok       VS Code' second.log
+          grep -q 'ok       The Java extensions' second.log
+      - name: Look for the tools in a new terminal window
+        run: |
+          env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh TERM=xterm /bin/zsh -l -c \
+            'java -version && javac -version && gh --version && git --version && sqlite3 --version && code --version'
+
+  windows:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Windows (Intel chip)', os: windows-2025 }
+          - { name: 'Windows 11 (ARM chip)', os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        # The PowerShell that comes with Windows, which is the one students open.
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take away what a student's computer does not have
+        run: |
+          $ErrorActionPreference = 'Continue'
+          foreach ($scope in 'Machine', 'User') {
+            $kept = ([Environment]::GetEnvironmentVariable('Path', $scope) -split ';') |
+              Where-Object { $_ -and $_ -notmatch 'java|jdk|temurin|GitHub CLI|\\Git\\|sqlite|VS Code|Strawberry|Android|msys|mingw' }
+            [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), $scope)
+          }
+          winget --version
+          winget list --accept-source-agreements | Select-String 'Git|Temurin|SQLite|Visual Studio Code'
+          foreach ($id in 'GitHub.cli', 'Git.Git') {
+            winget uninstall --exact --id $id --silent --accept-source-agreements
+          }
+          exit 0
+      - name: Run it without VS Code
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          "$env:STUDENT", 'n' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object first.log
+          if (-not (Select-String -Path first.log -CaseSensitive -Pattern $env:READY)) { exit 1 }
+          if (-not (Select-String -Path first.log -SimpleMatch 'note     No VS Code')) { exit 1 }
+      - name: Run it again with VS Code
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          "$env:STUDENT", '' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object second.log
+          if (-not (Select-String -Path second.log -CaseSensitive -Pattern $env:READY)) { exit 1 }
+          if (-not (Select-String -Path second.log -SimpleMatch 'ok       VS Code')) { exit 1 }
+          if (-not (Select-String -Path second.log -SimpleMatch 'ok       The Java extensions')) { exit 1 }
