@@ -3,6 +3,9 @@
 # Each computer runs the script twice. The first time it skips VS Code. The second time it
 # installs VS Code, which also shows that the script is safe to run again.
 #
+# Some of the computers already have Java 21, as a student from another class might. They have to
+# end up on Java 25, also in a new terminal window.
+#
 # GitHub's Mac and Windows computers come with Java, gh and more, so those are removed first.
 # Nobody sits at these computers. Password prompts, Windows' "allow changes" windows and
 # pasting into Canvas still have to be tried by hand.
@@ -28,16 +31,17 @@ env:
 
 jobs:
   ubuntu:
-    name: Ubuntu ${{ matrix.version }} (${{ matrix.chip }})
+    name: Ubuntu ${{ matrix.version }} (${{ matrix.chip }}), ${{ matrix.java }}
     strategy:
       fail-fast: false
       matrix:
         version: ['24.04', '26.04']
         chip: [intel, arm]
+        java: [no Java, Java 21]
     runs-on: ${{ matrix.chip == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Start a clean Ubuntu with a regular user
         run: |
           docker run -d --name student -v "$PWD:/repo:ro" ubuntu:${{ matrix.version }} sleep infinity
@@ -47,6 +51,11 @@ jobs:
             apt-get -q -y install sudo wget ca-certificates libasound2t64 &&
             useradd -m -s /bin/bash student &&
             echo "student ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/student'
+      - name: Install Java 21 first
+        if: matrix.java == 'Java 21'
+        run: |
+          docker exec student apt-get -q -y install openjdk-21-jdk
+          docker exec student javac -version | grep 'javac 21'
       - name: Run it without VS Code
         run: |
           printf '%s\nn\n' "$STUDENT" |
@@ -60,20 +69,31 @@ jobs:
           grep -Eq "$READY" second.log
           grep -q 'ok       VS Code' second.log
           grep -q 'ok       The Java extensions' second.log
+      - name: Look for Java 25 in a new terminal window
+        run: |
+          docker exec -u student -w /home/student student bash -l -i -c 'java -version; javac -version' 2>&1 | tee window.log
+          grep -q 'version "25' window.log
+          grep -q 'javac 25' window.log
 
   mac:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.name }}, ${{ matrix.java }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 'macOS 26 (Apple chip)', os: macos-26 }
-          - { name: 'macOS 15 (Apple chip)', os: macos-15 }
-          - { name: 'macOS 26 (Intel chip)', os: macos-26-intel }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: no Java }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 21 }
+          # Many guides tell students to put JAVA_HOME in .zshrc, which then decides which Java runs.
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 21 in .zshrc }
+          - { name: 'macOS 15 (Apple chip)', os: macos-15, java: no Java }
+          - { name: 'macOS 26 (Intel chip)', os: macos-26-intel, java: no Java }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # Hides the settings that GitHub adds, and opens the shell the way the Terminal app does.
+      WINDOW: env -i HOME=/Users/runner USER=runner SHELL=/bin/zsh TERM=xterm /bin/zsh -l -i -c
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Take away what a student's Mac does not have
         run: |
           for folder in /opt/homebrew /usr/local/Homebrew; do
@@ -81,38 +101,48 @@ jobs:
           done
           sudo rm -f /usr/local/bin/brew /usr/local/bin/gh /usr/local/bin/code
           sudo rm -rf /Library/Java/JavaVirtualMachines/*
-          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin bash -c '
+          rm -f ~/.zprofile ~/.zshrc ~/.zshenv ~/.zlogin
+          $WINDOW '
             for tool in brew gh code; do if command -v $tool; then echo "$tool is still here"; exit 1; fi; done
             if /usr/libexec/java_home; then echo "Java is still here"; exit 1; fi'
-      # env -i hides the settings that GitHub adds. The path is the one that a new Mac has.
+      - name: Install Java 21 first
+        if: matrix.java != 'no Java'
+        run: |
+          curl -fsSL -o /tmp/21.pkg https://api.adoptium.net/v3/installer/latest/21/ga/mac/aarch64/jdk/hotspot/normal/eclipse
+          sudo installer -pkg /tmp/21.pkg -target /
+          if [ "${{ matrix.java }}" = 'Java 21 in .zshrc' ]; then
+            echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 21)' >> ~/.zshrc
+            echo 'export PATH="$JAVA_HOME/bin:$PATH"' >> ~/.zshrc
+          fi
+          $WINDOW 'javac -version' | grep 'javac 21'
       - name: Run it without VS Code
         run: |
-          printf '%s\nn\n' "$STUDENT" |
-            env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh TERM=xterm PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
-              /bin/bash -c "$(cat setup.sh)" 2>&1 | tee first.log
+          printf '%s\nn\n' "$STUDENT" | $WINDOW '/bin/bash -c "$(cat setup.sh)"' 2>&1 | tee first.log
           grep -Eq "$READY" first.log
           grep -q 'note     No VS Code' first.log
       - name: Run it again with VS Code
         run: |
-          printf '%s\n\n' "$STUDENT" |
-            env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh TERM=xterm PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
-              /bin/bash -c "$(cat setup.sh)" 2>&1 | tee second.log
+          printf '%s\n\n' "$STUDENT" | $WINDOW '/bin/bash -c "$(cat setup.sh)"' 2>&1 | tee second.log
           grep -Eq "$READY" second.log
           grep -q 'ok       VS Code' second.log
           grep -q 'ok       The Java extensions' second.log
       - name: Look for the tools in a new terminal window
         run: |
-          env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh TERM=xterm /bin/zsh -l -c \
-            'java -version && javac -version && gh --version && git --version && sqlite3 --version && code --version'
+          $WINDOW 'java -version; javac -version; gh --version; git --version; sqlite3 --version; code --version' 2>&1 | tee window.log
+          if grep 'command not found' window.log; then exit 1; fi
+          grep -q 'version "25' window.log
+          grep -q 'javac 25' window.log
 
   windows:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.name }}, ${{ matrix.java }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 'Windows (Intel chip)', os: windows-2025 }
-          - { name: 'Windows 11 (ARM chip)', os: windows-11-arm }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: no Java }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 21, id: EclipseAdoptium.Temurin.21.JDK }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 21 from Oracle, id: Oracle.JDK.21 }
+          - { name: 'Windows 11 (ARM chip)', os: windows-11-arm, java: no Java }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -120,7 +150,7 @@ jobs:
         # The PowerShell that comes with Windows, which is the one students open.
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Take away what a student's computer does not have
         run: |
           $ErrorActionPreference = 'Continue'
@@ -135,6 +165,13 @@ jobs:
             winget uninstall --exact --id $id --silent --accept-source-agreements
           }
           exit 0
+      - name: Install Java 21 first
+        if: matrix.id
+        run: |
+          winget install --exact --id ${{ matrix.id }} --source winget --silent --accept-package-agreements --accept-source-agreements
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          "$(javac -version 2>&1)"
+          if ("$(javac -version 2>&1)" -notmatch 'javac 21') { exit 1 }
       - name: Run it without VS Code
         run: |
           $ErrorActionPreference = 'Continue'
@@ -152,3 +189,11 @@ jobs:
           if (-not (Select-String -Path second.log -CaseSensitive -Pattern $env:READY)) { exit 1 }
           if (-not (Select-String -Path second.log -SimpleMatch 'ok       VS Code')) { exit 1 }
           if (-not (Select-String -Path second.log -SimpleMatch 'ok       The Java extensions')) { exit 1 }
+      - name: Look for Java 25 in a new terminal window
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          (Get-Command java, javac, gh, git, sqlite3, code).Source
+          "$(javac -version 2>&1)"
+          if ("$(javac -version 2>&1)" -notmatch 'javac 25') { exit 1 }
+          if ("$(java -version 2>&1)" -notmatch 'version "25') { exit 1 }
