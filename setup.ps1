@@ -8,10 +8,11 @@
 & {
     $ErrorActionPreference = 'Continue'
     $ProgressPreference = 'SilentlyContinue'
-    $state = @{ Missing = @(); GitHub = ''; Java = 0 }
+    $state = @{ Missing = @(); GitHub = ''; Java = 0; WantCode = $true }
 
     function Say($text) { Write-Host ''; Write-Host $text }
     function Ok($text) { Write-Host "  ok       $text" }
+    function Note($text) { Write-Host "  note     $text" }
     function Missing($name, $text) { Write-Host "  MISSING  $text"; $state.Missing += $name }
     function Have($name) { [bool](Get-Command $name -CommandType Application -ErrorAction SilentlyContinue) }
 
@@ -82,6 +83,15 @@
         }
     }
 
+    # The class uses VS Code, but any editor is fine, so nobody has to install it.
+    function Read-CodeChoice {
+        if (Have 'code') { return }
+        Say 'Do you want VS Code? It is the editor we use in class.'
+        Write-Host "  You don't need it if you already have another editor that you like for Java."
+        $answer = Read-Host '  Press Enter to install it, or type n and press Enter to skip it'
+        if ($answer -match '^\s*n') { $state.WantCode = $false }
+    }
+
     function Install-Missing {
         if (-not (Have 'winget')) {
             Say 'This computer does not have winget, the program that installs the others.'
@@ -100,10 +110,18 @@
         if ((Get-JavaVersion) -eq 25) { Ok 'already there' } else { Install 'EclipseAdoptium.Temurin.25.JDK' }
 
         Say 'VS Code'
-        if (Have 'code') { Ok 'already there' } else { Install 'Microsoft.VisualStudioCode' }
+        if (Have 'code') {
+            Ok 'already there'
+        } elseif (-not $state.WantCode) {
+            Ok 'skipped, as you chose'
+        } else {
+            Install 'Microsoft.VisualStudioCode'
+        }
 
-        Say 'The Java extensions for VS Code'
-        if (Test-JavaPack) { Ok 'already there' } elseif (Have 'code') { code --install-extension vscjava.vscode-java-pack | Out-Host }
+        if (Have 'code') {
+            Say 'The Java extensions for VS Code'
+            if (Test-JavaPack) { Ok 'already there' } else { code --install-extension vscjava.vscode-java-pack | Out-Host }
+        }
 
         Say 'The GitHub command line tool'
         if (Have 'gh') { Ok 'already there' } else { Install 'GitHub.cli' }
@@ -132,11 +150,26 @@
             Missing 'java' 'Java 25'
         }
 
-        if (Have 'code') { Ok 'VS Code' } else { Missing 'vscode' 'VS Code, or its terminal command code' }
-        if (Test-JavaPack) { Ok 'The Java extensions for VS Code' } else { Missing 'java-extensions' 'The Java extensions for VS Code' }
         if (Have 'gh') { Ok "$(gh --version | Select-Object -First 1)" } else { Missing 'gh' 'The GitHub command line tool' }
         if (Have 'sqlite3') { Ok 'The SQLite shell' } else { Missing 'sqlite' 'The SQLite shell' }
         if ($state.GitHub) { Ok "GitHub account: $($state.GitHub)" } else { Missing 'github-account' 'A GitHub account' }
+        Test-Code
+    }
+
+    # VS Code is not required, so a problem with it is only a note and never makes a computer STUCK.
+    function Test-Code {
+        if (Have 'code') {
+            Ok 'VS Code'
+            if (Test-JavaPack) {
+                Ok 'The Java extensions for VS Code'
+            } else {
+                Note 'VS Code has no Java extensions yet. In VS Code, install "Extension Pack for Java"'
+            }
+        } elseif ($state.WantCode) {
+            Note 'The terminal cannot find VS Code. Get it from https://code.visualstudio.com, or use another editor'
+        } else {
+            Note 'No VS Code, so bring another editor to class'
+        }
     }
 
     function Write-Report {
@@ -166,6 +199,7 @@
     Write-Host 'CSC 413 setup. It installs only what is missing, and you can run it again at any time.'
     Read-GitHubName
     Update-Path
+    Read-CodeChoice
     Install-Missing
     Update-Path
     Test-Everything

@@ -15,11 +15,13 @@ SYSTEM=""
 GITHUB_NAME=""
 JAVA_FOUND=""
 CODE=""
+WANT_CODE=yes
 PROFILE=""
 MAC_JAVAS="/Library/Java/JavaVirtualMachines"
 
 say()     { printf '\n%s\n' "$1"; }
 ok()      { printf '  ok       %s\n' "$1"; }
+note()    { printf '  note     %s\n' "$1"; }
 missing() { printf '  MISSING  %s\n' "$2"; MISSING="${MISSING:+$MISSING,}$1"; }
 have()    { command -v "$1" >/dev/null 2>&1; }
 
@@ -62,6 +64,17 @@ find_code() {
 
 has_java_pack() {
   [ -n "$CODE" ] && "$CODE" --list-extensions 2>/dev/null | grep -qi '^vscjava\.vscode-java-pack$'
+}
+
+# The class uses VS Code, but any editor is fine, so nobody has to install it.
+ask_about_code() {
+  local answer
+  if find_code; then return; fi
+  say "Do you want VS Code? It is the editor we use in class."
+  echo "  You don't need it if you already have another editor that you like for Java."
+  printf '  Press Enter to install it, or type n and press Enter to skip it: '
+  IFS= read -r answer
+  case "$answer" in [Nn]*) WANT_CODE=no ;; esac
 }
 
 load_brew() {
@@ -156,14 +169,23 @@ install_on_mac() {
   fi
 
   say "VS Code"
-  if find_code; then ok "already there"; else brew install --cask visual-studio-code; find_code; fi
-  # Installed by hand, VS Code has no command for the terminal. The course uses that command.
+  if find_code; then
+    ok "already there"
+  elif [ "$WANT_CODE" = no ]; then
+    ok "skipped, as you chose"
+  else
+    brew install --cask visual-studio-code
+    find_code
+  fi
+  # Installed by hand, VS Code has no command for the terminal. Git opens VS Code with that command.
   if [ -n "$CODE" ] && ! have code; then
     ln -sf "$CODE" "$(brew --prefix)/bin/code" && hash -r
   fi
 
-  say "The Java extensions for VS Code"
-  if has_java_pack; then ok "already there"; elif [ -n "$CODE" ]; then "$CODE" --install-extension vscjava.vscode-java-pack; fi
+  if [ -n "$CODE" ]; then
+    say "The Java extensions for VS Code"
+    if has_java_pack; then ok "already there"; else "$CODE" --install-extension vscjava.vscode-java-pack; fi
+  fi
 
   say "The GitHub command line tool"
   if have gh; then
@@ -259,10 +281,19 @@ install_on_ubuntu() {
   if java_is_ready; then ok "already there"; else install_ubuntu_java; fi
 
   say "VS Code"
-  if find_code; then ok "already there"; else install_ubuntu_code; find_code; fi
+  if find_code; then
+    ok "already there"
+  elif [ "$WANT_CODE" = no ]; then
+    ok "skipped, as you chose"
+  else
+    install_ubuntu_code
+    find_code
+  fi
 
-  say "The Java extensions for VS Code"
-  if has_java_pack; then ok "already there"; elif [ -n "$CODE" ]; then "$CODE" --install-extension vscjava.vscode-java-pack; fi
+  if [ -n "$CODE" ]; then
+    say "The Java extensions for VS Code"
+    if has_java_pack; then ok "already there"; else "$CODE" --install-extension vscjava.vscode-java-pack; fi
+  fi
 
   say "The GitHub command line tool"
   if have gh; then ok "already there"; else install_ubuntu_gh; fi
@@ -349,11 +380,28 @@ check() {
     missing java "Java 25${JAVA_HOME:+ (JAVA_HOME is $JAVA_HOME)}"
   fi
 
-  if find_code && have code; then ok "VS Code"; else missing vscode "VS Code, or its terminal command code"; fi
-  if has_java_pack; then ok "The Java extensions for VS Code"; else missing java-extensions "The Java extensions for VS Code"; fi
   if gh --version >/dev/null 2>&1; then ok "$(gh --version | head -n 1)"; else missing gh "The GitHub command line tool"; fi
   if sqlite3 --version >/dev/null 2>&1; then ok "The SQLite shell"; else missing sqlite "The SQLite shell"; fi
   if [ -n "$GITHUB_NAME" ]; then ok "GitHub account: $GITHUB_NAME"; else missing github-account "A GitHub account"; fi
+  check_code
+}
+
+# VS Code is not required, so a problem with it is only a note and never makes a computer STUCK.
+check_code() {
+  if ! find_code; then
+    if [ "$WANT_CODE" = no ]; then
+      note "No VS Code, so bring another editor to class"
+    else
+      note "VS Code is not here. Get it from https://code.visualstudio.com, or use another editor"
+    fi
+    return
+  fi
+  if have code; then ok "VS Code"; else note "VS Code is here, but the terminal cannot find its command, code. We fix that in class"; fi
+  if has_java_pack; then
+    ok "The Java extensions for VS Code"
+  else
+    note "VS Code has no Java extensions yet. In VS Code, install \"Extension Pack for Java\""
+  fi
 }
 
 report() {
@@ -408,6 +456,7 @@ main() {
 
   echo "CSC 413 setup. It installs only what is missing, and you can run it again at any time."
   ask_github_name
+  if [ "$SYSTEM" != linux ]; then ask_about_code; fi
   case "$SYSTEM" in
     mac*) install_on_mac ;;
     linux) say "On this Linux it only checks. Install what is missing with your own package manager." ;;
