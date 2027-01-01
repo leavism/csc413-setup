@@ -3,8 +3,8 @@
 # Each computer runs the script twice. The first time it skips VS Code. The second time it
 # installs VS Code, which also shows that the script is safe to run again.
 #
-# Some of the computers already have Java 21, as a student from another class might. They have to
-# end up on Java 25, also in a new terminal window.
+# Some of the computers already have Java 24 or 26, because students may have either one. They
+# have to end up on Java 25, also in a new terminal window.
 #
 # GitHub's Mac and Windows computers come with Java, gh and more, so those are removed first.
 # Nobody sits at these computers. Password prompts, Windows' "allow changes" windows and
@@ -23,6 +23,11 @@ on:
 permissions:
   contents: read
 
+# A newer change stops the tests of the older one.
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   # GitHub's own example account.
   STUDENT: octocat
@@ -37,7 +42,7 @@ jobs:
       matrix:
         version: ['24.04', '26.04']
         chip: [intel, arm]
-        java: [no Java, Java 21]
+        java: [no Java, Java 24, Java 26]
     runs-on: ${{ matrix.chip == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
@@ -51,11 +56,17 @@ jobs:
             apt-get -q -y install sudo wget ca-certificates libasound2t64 &&
             useradd -m -s /bin/bash student &&
             echo "student ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/student'
-      - name: Install Java 21 first
-        if: matrix.java == 'Java 21'
+      - name: Install the other Java first
+        if: matrix.java != 'no Java'
         run: |
-          docker exec student apt-get -q -y install openjdk-21-jdk
-          docker exec student javac -version | grep 'javac 21'
+          # Adoptium has no Java 24 for Ubuntu 26.04, so this takes the one for 24.04 on both.
+          number=$(echo "${{ matrix.java }}" | cut -d' ' -f2)
+          docker exec student bash -c "
+            mkdir -p /etc/apt/keyrings &&
+            wget -qO /etc/apt/keyrings/adoptium.asc https://packages.adoptium.net/artifactory/api/gpg/key/public &&
+            echo 'deb [signed-by=/etc/apt/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb noble main' > /etc/apt/sources.list.d/adoptium.list &&
+            apt-get -q update && apt-get -q -y install temurin-$number-jdk"
+          docker exec student javac -version | grep "javac $number"
       - name: Run it without VS Code
         run: |
           printf '%s\nn\n' "$STUDENT" |
@@ -82,9 +93,10 @@ jobs:
       matrix:
         include:
           - { name: 'macOS 26 (Apple chip)', os: macos-26, java: no Java }
-          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 21 }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 24 }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 26 }
           # Many guides tell students to put JAVA_HOME in .zshrc, which then decides which Java runs.
-          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 21 in .zshrc }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 26 in .zshrc }
           - { name: 'macOS 15 (Apple chip)', os: macos-15, java: no Java }
           - { name: 'macOS 26 (Intel chip)', os: macos-26-intel, java: no Java }
     runs-on: ${{ matrix.os }}
@@ -105,16 +117,17 @@ jobs:
           $WINDOW '
             for tool in brew gh code; do if command -v $tool; then echo "$tool is still here"; exit 1; fi; done
             if /usr/libexec/java_home; then echo "Java is still here"; exit 1; fi'
-      - name: Install Java 21 first
+      - name: Install the other Java first
         if: matrix.java != 'no Java'
         run: |
-          curl -fsSL -o /tmp/21.pkg https://api.adoptium.net/v3/installer/latest/21/ga/mac/aarch64/jdk/hotspot/normal/eclipse
-          sudo installer -pkg /tmp/21.pkg -target /
-          if [ "${{ matrix.java }}" = 'Java 21 in .zshrc' ]; then
-            echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 21)' >> ~/.zshrc
+          number=$(echo "${{ matrix.java }}" | cut -d' ' -f2)
+          curl -fsSL -o /tmp/java.pkg "https://api.adoptium.net/v3/installer/latest/$number/ga/mac/aarch64/jdk/hotspot/normal/eclipse"
+          sudo installer -pkg /tmp/java.pkg -target /
+          if [ "${{ matrix.java }}" = 'Java 26 in .zshrc' ]; then
+            echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 26)' >> ~/.zshrc
             echo 'export PATH="$JAVA_HOME/bin:$PATH"' >> ~/.zshrc
           fi
-          $WINDOW 'javac -version' | grep 'javac 21'
+          $WINDOW 'javac -version' | grep "javac $number"
       - name: Run it without VS Code
         run: |
           printf '%s\nn\n' "$STUDENT" | $WINDOW '/bin/bash -c "$(cat setup.sh)"' 2>&1 | tee first.log
@@ -140,8 +153,11 @@ jobs:
       matrix:
         include:
           - { name: 'Windows (Intel chip)', os: windows-2025, java: no Java }
-          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 21, id: EclipseAdoptium.Temurin.21.JDK }
-          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 21 from Oracle, id: Oracle.JDK.21 }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 24, id: EclipseAdoptium.Temurin.24.JDK, number: 24 }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 26, id: EclipseAdoptium.Temurin.26.JDK, number: 26 }
+          # Oracle's installer puts its Java in front of every other one.
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 24 from Oracle, id: Oracle.JDK.24, number: 24 }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 26 from Oracle, id: Oracle.JDK.26, number: 26 }
           - { name: 'Windows 11 (ARM chip)', os: windows-11-arm, java: no Java }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -151,6 +167,14 @@ jobs:
         shell: powershell
     steps:
       - uses: actions/checkout@v5
+      - name: Get winget, which Windows 11 has and some of GitHub's computers lack
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -Force | Out-Null
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest -Force
+            Add-Content $env:GITHUB_PATH "$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          }
       - name: Take away what a student's computer does not have
         run: |
           $ErrorActionPreference = 'Continue'
@@ -165,18 +189,18 @@ jobs:
             winget uninstall --exact --id $id --silent --accept-source-agreements
           }
           exit 0
-      - name: Install Java 21 first
+      - name: Install the other Java first
         if: matrix.id
         run: |
           winget install --exact --id ${{ matrix.id }} --source winget --silent --accept-package-agreements --accept-source-agreements
           $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           "$(javac -version 2>&1)"
-          if ("$(javac -version 2>&1)" -notmatch 'javac 21') { exit 1 }
+          if ("$(javac -version 2>&1)" -notmatch 'javac ${{ matrix.number }}') { exit 1 }
       - name: Run it without VS Code
         run: |
           $ErrorActionPreference = 'Continue'
           Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
-          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
           "$env:STUDENT", 'n' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object first.log
           if (-not (Select-String -Path first.log -CaseSensitive -Pattern $env:READY)) { exit 1 }
           if (-not (Select-String -Path first.log -SimpleMatch 'note     No VS Code')) { exit 1 }
@@ -184,7 +208,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
-          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
           "$env:STUDENT", '' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object second.log
           if (-not (Select-String -Path second.log -CaseSensitive -Pattern $env:READY)) { exit 1 }
           if (-not (Select-String -Path second.log -SimpleMatch 'ok       VS Code')) { exit 1 }
