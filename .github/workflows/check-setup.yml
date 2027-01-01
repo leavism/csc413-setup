@@ -146,6 +146,8 @@ jobs:
         run: |
           $WINDOW 'java -version; javac -version; gh --version; git --version; sqlite3 --version; code --version' 2>&1 | tee window.log
           if grep 'command not found' window.log; then exit 1; fi
+          # The page for setting up a Mac by hand uses this line.
+          $WINDOW '/usr/libexec/java_home -v 25+'
           grep -q "version \"$JAVA" window.log
           grep -q "javac $JAVA" window.log
 
