@@ -3,8 +3,9 @@
 # Each computer runs the script twice. The first time it skips VS Code. The second time it
 # installs VS Code, which also shows that the script is safe to run again.
 #
-# Some of the computers already have Java 24 or 26, because students may have either one. They
-# have to end up on Java 25, also in a new terminal window.
+# Some of the computers already have Java 24 or 26, because students may have either one. The
+# course needs Java 25 or newer, so 24 has to become 25, and 26 stays. A new terminal window has
+# to use the same Java.
 #
 # GitHub's Mac and Windows computers come with Java, gh and more, so those are removed first.
 # Nobody sits at these computers. Password prompts, Windows' "allow changes" windows and
@@ -31,8 +32,7 @@ concurrency:
 env:
   # GitHub's own example account.
   STUDENT: octocat
-  # The same pattern as in the Canvas quiz.
-  READY: '^ *CSC413 READY github=[A-Za-z0-9-]+ system=[a-z0-9-]+ java=25 *$'
+  READY: '^ *CSC413 READY github=[A-Za-z0-9-]+ system=[a-z0-9-]+ java='
 
 jobs:
   ubuntu:
@@ -45,6 +45,8 @@ jobs:
         java: [no Java, Java 24, Java 26]
     runs-on: ${{ matrix.chip == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
+    env:
+      JAVA: ${{ contains(matrix.java, '26') && '26' || '25' }}
     steps:
       - uses: actions/checkout@v5
       - name: Start a clean Ubuntu with a regular user
@@ -71,20 +73,20 @@ jobs:
         run: |
           printf '%s\nn\n' "$STUDENT" |
             docker exec -i -u student -w /home/student student /bin/bash -c "$(cat setup.sh)" 2>&1 | tee first.log
-          grep -Eq "$READY" first.log
+          grep -Eq "$READY$JAVA *\$" first.log
           grep -q 'note     No VS Code' first.log
       - name: Run it again with VS Code
         run: |
           printf '%s\n\n' "$STUDENT" |
             docker exec -i -u student -w /home/student student /bin/bash -c "$(cat setup.sh)" 2>&1 | tee second.log
-          grep -Eq "$READY" second.log
+          grep -Eq "$READY$JAVA *\$" second.log
           grep -q 'ok       VS Code' second.log
           grep -q 'ok       The Java extensions' second.log
-      - name: Look for Java 25 in a new terminal window
+      - name: Look for Java in a new terminal window
         run: |
           docker exec -u student -w /home/student student bash -l -i -c 'java -version; javac -version' 2>&1 | tee window.log
-          grep -q 'version "25' window.log
-          grep -q 'javac 25' window.log
+          grep -q "version \"$JAVA" window.log
+          grep -q "javac $JAVA" window.log
 
   mac:
     name: ${{ matrix.name }}, ${{ matrix.java }}
@@ -96,12 +98,13 @@ jobs:
           - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 24 }
           - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 26 }
           # Many guides tell students to put JAVA_HOME in .zshrc, which then decides which Java runs.
-          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 26 in .zshrc }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 24 in .zshrc }
           - { name: 'macOS 15 (Apple chip)', os: macos-15, java: no Java }
           - { name: 'macOS 26 (Intel chip)', os: macos-26-intel, java: no Java }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
+      JAVA: ${{ contains(matrix.java, '26') && '26' || '25' }}
       # Hides the settings that GitHub adds, and opens the shell the way the Terminal app does.
       WINDOW: env -i HOME=/Users/runner USER=runner SHELL=/bin/zsh TERM=xterm /bin/zsh -l -i -c
     steps:
@@ -123,28 +126,28 @@ jobs:
           number=$(echo "${{ matrix.java }}" | cut -d' ' -f2)
           curl -fsSL -o /tmp/java.pkg "https://api.adoptium.net/v3/installer/latest/$number/ga/mac/aarch64/jdk/hotspot/normal/eclipse"
           sudo installer -pkg /tmp/java.pkg -target /
-          if [ "${{ matrix.java }}" = 'Java 26 in .zshrc' ]; then
-            echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 26)' >> ~/.zshrc
+          if [ "${{ matrix.java }}" = 'Java 24 in .zshrc' ]; then
+            echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 24)' >> ~/.zshrc
             echo 'export PATH="$JAVA_HOME/bin:$PATH"' >> ~/.zshrc
           fi
           $WINDOW 'javac -version' | grep "javac $number"
       - name: Run it without VS Code
         run: |
           printf '%s\nn\n' "$STUDENT" | $WINDOW '/bin/bash -c "$(cat setup.sh)"' 2>&1 | tee first.log
-          grep -Eq "$READY" first.log
+          grep -Eq "$READY$JAVA *\$" first.log
           grep -q 'note     No VS Code' first.log
       - name: Run it again with VS Code
         run: |
           printf '%s\n\n' "$STUDENT" | $WINDOW '/bin/bash -c "$(cat setup.sh)"' 2>&1 | tee second.log
-          grep -Eq "$READY" second.log
+          grep -Eq "$READY$JAVA *\$" second.log
           grep -q 'ok       VS Code' second.log
           grep -q 'ok       The Java extensions' second.log
       - name: Look for the tools in a new terminal window
         run: |
           $WINDOW 'java -version; javac -version; gh --version; git --version; sqlite3 --version; code --version' 2>&1 | tee window.log
           if grep 'command not found' window.log; then exit 1; fi
-          grep -q 'version "25' window.log
-          grep -q 'javac 25' window.log
+          grep -q "version \"$JAVA" window.log
+          grep -q "javac $JAVA" window.log
 
   windows:
     name: ${{ matrix.name }}, ${{ matrix.java }}
@@ -161,6 +164,8 @@ jobs:
           - { name: 'Windows 11 (ARM chip)', os: windows-11-arm, java: no Java }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      JAVA: ${{ contains(matrix.java, '26') && '26' || '25' }}
     defaults:
       run:
         # The PowerShell that comes with Windows, which is the one students open.
@@ -202,7 +207,7 @@ jobs:
           Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
           $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
           "$env:STUDENT", 'n' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object first.log
-          if (-not (Select-String -Path first.log -CaseSensitive -Pattern $env:READY)) { exit 1 }
+          if (-not (Select-String -Path first.log -CaseSensitive -Pattern ($env:READY + $env:JAVA + ' *$'))) { exit 1 }
           if (-not (Select-String -Path first.log -SimpleMatch 'note     No VS Code')) { exit 1 }
       - name: Run it again with VS Code
         run: |
@@ -210,14 +215,14 @@ jobs:
           Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
           $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
           "$env:STUDENT", '' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object second.log
-          if (-not (Select-String -Path second.log -CaseSensitive -Pattern $env:READY)) { exit 1 }
+          if (-not (Select-String -Path second.log -CaseSensitive -Pattern ($env:READY + $env:JAVA + ' *$'))) { exit 1 }
           if (-not (Select-String -Path second.log -SimpleMatch 'ok       VS Code')) { exit 1 }
           if (-not (Select-String -Path second.log -SimpleMatch 'ok       The Java extensions')) { exit 1 }
-      - name: Look for Java 25 in a new terminal window
+      - name: Look for Java in a new terminal window
         run: |
           $ErrorActionPreference = 'Continue'
           $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           (Get-Command java, javac, gh, git, sqlite3, code).Source
           "$(javac -version 2>&1)"
-          if ("$(javac -version 2>&1)" -notmatch 'javac 25') { exit 1 }
-          if ("$(java -version 2>&1)" -notmatch 'version "25') { exit 1 }
+          if ("$(javac -version 2>&1)" -notmatch "javac $env:JAVA") { exit 1 }
+          if ("$(java -version 2>&1)" -notmatch "version `"$env:JAVA") { exit 1 }
