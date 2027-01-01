@@ -1,0 +1,230 @@
+# Runs the setup scripts on fresh computers, the way a student does, and checks the line for Canvas.
+#
+# Each computer runs the script twice. The first time it skips VS Code. The second time it
+# installs VS Code, which also shows that the script is safe to run again.
+#
+# Some of the computers already have Java 24 or 26, because students may have either one. The
+# course needs Java 25 or newer, so 24 has to become 25, and 26 stays. A new terminal window has
+# to use the same Java.
+#
+# GitHub's Mac and Windows computers come with Java, gh and more, so those are removed first.
+# Nobody sits at these computers. Password prompts, Windows' "allow changes" windows and
+# pasting into Canvas still have to be tried by hand.
+
+name: Check the setup scripts
+
+on:
+  push:
+    paths: [setup.sh, setup.ps1, .github/workflows/check-setup.yml]
+  workflow_dispatch:
+  schedule:
+    # Mondays in January, 7 AM in San Francisco, so that a broken download shows up before class starts.
+    - cron: '0 15 * 1 1'
+
+permissions:
+  contents: read
+
+# A newer change stops the tests of the older one.
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # GitHub's own example account.
+  STUDENT: octocat
+  READY: '^ *CSC413 READY github=[A-Za-z0-9-]+ system=[a-z0-9-]+ java='
+
+jobs:
+  ubuntu:
+    name: Ubuntu ${{ matrix.version }} (${{ matrix.chip }}), ${{ matrix.java }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['24.04', '26.04']
+        chip: [intel, arm]
+        java: [no Java, Java 24, Java 26]
+    runs-on: ${{ matrix.chip == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    env:
+      JAVA: ${{ contains(matrix.java, '26') && '26' || '25' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start a clean Ubuntu with a regular user
+        run: |
+          docker run -d --name student -v "$PWD:/repo:ro" ubuntu:${{ matrix.version }} sleep infinity
+          # Ubuntu Desktop has these, and the small Ubuntu image does not.
+          docker exec student bash -c '
+            apt-get -q update &&
+            apt-get -q -y install sudo wget ca-certificates libasound2t64 &&
+            useradd -m -s /bin/bash student &&
+            echo "student ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/student'
+      - name: Install the other Java first
+        if: matrix.java != 'no Java'
+        run: |
+          # Adoptium has no Java 24 for Ubuntu 26.04, so this takes the one for 24.04 on both.
+          number=$(echo "${{ matrix.java }}" | cut -d' ' -f2)
+          docker exec student bash -c "
+            mkdir -p /etc/apt/keyrings &&
+            wget -qO /etc/apt/keyrings/adoptium.asc https://packages.adoptium.net/artifactory/api/gpg/key/public &&
+            echo 'deb [signed-by=/etc/apt/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb noble main' > /etc/apt/sources.list.d/adoptium.list &&
+            apt-get -q update && apt-get -q -y install temurin-$number-jdk"
+          docker exec student javac -version | grep "javac $number"
+      - name: Run it without VS Code
+        run: |
+          printf '%s\nn\n' "$STUDENT" |
+            docker exec -i -u student -w /home/student student /bin/bash -c "$(cat setup.sh)" 2>&1 | tee first.log
+          grep -Eq "$READY$JAVA *\$" first.log
+          grep -q 'note     No VS Code' first.log
+      - name: Run it again with VS Code
+        run: |
+          printf '%s\n\n' "$STUDENT" |
+            docker exec -i -u student -w /home/student student /bin/bash -c "$(cat setup.sh)" 2>&1 | tee second.log
+          grep -Eq "$READY$JAVA *\$" second.log
+          grep -q 'ok       VS Code' second.log
+          grep -q 'ok       The Java extensions' second.log
+      - name: Look for Java in a new terminal window
+        run: |
+          docker exec -u student -w /home/student student bash -l -i -c 'java -version; javac -version' 2>&1 | tee window.log
+          grep -q "version \"$JAVA" window.log
+          grep -q "javac $JAVA" window.log
+
+  mac:
+    name: ${{ matrix.name }}, ${{ matrix.java }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: no Java }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 24 }
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 26 }
+          # Many guides tell students to put JAVA_HOME in .zshrc, which then decides which Java runs.
+          - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 24 in .zshrc }
+          - { name: 'macOS 15 (Apple chip)', os: macos-15, java: no Java }
+          - { name: 'macOS 26 (Intel chip)', os: macos-26-intel, java: no Java }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      JAVA: ${{ contains(matrix.java, '26') && '26' || '25' }}
+      # Hides the settings that GitHub adds, and opens the shell the way the Terminal app does.
+      WINDOW: env -i HOME=/Users/runner USER=runner SHELL=/bin/zsh TERM=xterm /bin/zsh -l -i -c
+    steps:
+      - uses: actions/checkout@v5
+      - name: Take away what a student's Mac does not have
+        run: |
+          for folder in /opt/homebrew /usr/local/Homebrew; do
+            if [ -d "$folder" ]; then sudo mv "$folder" "$folder-away"; fi
+          done
+          sudo rm -f /usr/local/bin/brew /usr/local/bin/gh /usr/local/bin/code
+          sudo rm -rf /Library/Java/JavaVirtualMachines/*
+          rm -f ~/.zprofile ~/.zshrc ~/.zshenv ~/.zlogin
+          $WINDOW '
+            for tool in brew gh code; do if command -v $tool; then echo "$tool is still here"; exit 1; fi; done
+            if /usr/libexec/java_home; then echo "Java is still here"; exit 1; fi'
+      - name: Install the other Java first
+        if: matrix.java != 'no Java'
+        run: |
+          number=$(echo "${{ matrix.java }}" | cut -d' ' -f2)
+          curl -fsSL -o /tmp/java.pkg "https://api.adoptium.net/v3/installer/latest/$number/ga/mac/aarch64/jdk/hotspot/normal/eclipse"
+          sudo installer -pkg /tmp/java.pkg -target /
+          if [ "${{ matrix.java }}" = 'Java 24 in .zshrc' ]; then
+            echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 24)' >> ~/.zshrc
+            echo 'export PATH="$JAVA_HOME/bin:$PATH"' >> ~/.zshrc
+          fi
+          $WINDOW 'javac -version' | grep "javac $number"
+      - name: Run it without VS Code
+        run: |
+          printf '%s\nn\n' "$STUDENT" | $WINDOW '/bin/bash -c "$(cat setup.sh)"' 2>&1 | tee first.log
+          grep -Eq "$READY$JAVA *\$" first.log
+          grep -q 'note     No VS Code' first.log
+      - name: Run it again with VS Code
+        run: |
+          printf '%s\n\n' "$STUDENT" | $WINDOW '/bin/bash -c "$(cat setup.sh)"' 2>&1 | tee second.log
+          grep -Eq "$READY$JAVA *\$" second.log
+          grep -q 'ok       VS Code' second.log
+          grep -q 'ok       The Java extensions' second.log
+      - name: Look for the tools in a new terminal window
+        run: |
+          $WINDOW 'java -version; javac -version; gh --version; git --version; sqlite3 --version; code --version' 2>&1 | tee window.log
+          if grep 'command not found' window.log; then exit 1; fi
+          # The page for setting up a Mac by hand uses this line.
+          $WINDOW '/usr/libexec/java_home -v 25+'
+          grep -q "version \"$JAVA" window.log
+          grep -q "javac $JAVA" window.log
+
+  windows:
+    name: ${{ matrix.name }}, ${{ matrix.java }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: no Java }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 24, id: EclipseAdoptium.Temurin.24.JDK, number: 24 }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 26, id: EclipseAdoptium.Temurin.26.JDK, number: 26 }
+          # Oracle's installer puts its Java in front of every other one.
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 24 from Oracle, id: Oracle.JDK.24, number: 24 }
+          - { name: 'Windows (Intel chip)', os: windows-2025, java: Java 26 from Oracle, id: Oracle.JDK.26, number: 26 }
+          - { name: 'Windows 11 (ARM chip)', os: windows-11-arm, java: no Java }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      JAVA: ${{ contains(matrix.java, '26') && '26' || '25' }}
+    defaults:
+      run:
+        # The PowerShell that comes with Windows, which is the one students open.
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get winget, which Windows 11 has and some of GitHub's computers lack
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -Force | Out-Null
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest -Force
+            Add-Content $env:GITHUB_PATH "$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          }
+      - name: Take away what a student's computer does not have
+        run: |
+          $ErrorActionPreference = 'Continue'
+          foreach ($scope in 'Machine', 'User') {
+            $kept = ([Environment]::GetEnvironmentVariable('Path', $scope) -split ';') |
+              Where-Object { $_ -and $_ -notmatch 'java|jdk|temurin|GitHub CLI|\\Git\\|sqlite|VS Code|Strawberry|Android|msys|mingw' }
+            [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), $scope)
+          }
+          winget --version
+          winget list --accept-source-agreements | Select-String 'Git|Temurin|SQLite|Visual Studio Code'
+          foreach ($id in 'GitHub.cli', 'Git.Git') {
+            winget uninstall --exact --id $id --silent --accept-source-agreements
+          }
+          exit 0
+      - name: Install the other Java first
+        if: matrix.id
+        run: |
+          winget install --exact --id ${{ matrix.id }} --source winget --silent --accept-package-agreements --accept-source-agreements
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          "$(javac -version 2>&1)"
+          if ("$(javac -version 2>&1)" -notmatch 'javac ${{ matrix.number }}') { exit 1 }
+      - name: Run it without VS Code
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          "$env:STUDENT", 'n' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object first.log
+          if (-not (Select-String -Path first.log -CaseSensitive -Pattern ($env:READY + $env:JAVA + ' *$'))) { exit 1 }
+          if (-not (Select-String -Path first.log -SimpleMatch 'note     No VS Code')) { exit 1 }
+      - name: Run it again with VS Code
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-ChildItem env: | Where-Object Name -match '^JAVA_HOME' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          "$env:STUDENT", '' | powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw setup.ps1 | Invoke-Expression" | Tee-Object second.log
+          if (-not (Select-String -Path second.log -CaseSensitive -Pattern ($env:READY + $env:JAVA + ' *$'))) { exit 1 }
+          if (-not (Select-String -Path second.log -SimpleMatch 'ok       VS Code')) { exit 1 }
+          if (-not (Select-String -Path second.log -SimpleMatch 'ok       The Java extensions')) { exit 1 }
+      - name: Look for Java in a new terminal window
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          (Get-Command java, javac, gh, git, sqlite3, code).Source
+          "$(javac -version 2>&1)"
+          if ("$(javac -version 2>&1)" -notmatch "javac $env:JAVA") { exit 1 }
+          if ("$(java -version 2>&1)" -notmatch "version `"$env:JAVA") { exit 1 }
