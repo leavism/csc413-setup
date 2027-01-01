@@ -37,10 +37,10 @@ java_version() {
   rm -rf "$dir"
 }
 
-# The course uses Java 25 LTS, so a newer version does not count either.
+# The course needs Java 25 or newer. When that is missing, this installs Java 25, the long-term version.
 java_is_ready() {
   JAVA_FOUND="$(java_version)"
-  [ "$JAVA_FOUND" = 25 ]
+  [ "${JAVA_FOUND:-0}" -ge 25 ] 2>/dev/null
 }
 
 # Every Mac has a file called javac, also when Java is not installed, so ask macOS itself.
@@ -149,7 +149,7 @@ install_on_mac() {
   say "Git"
   if git --version >/dev/null 2>&1; then ok "already there"; else brew install git; fi
 
-  say "Java 25"
+  say "Java 25 or newer"
   if java_is_ready; then
     ok "already there"
   elif link_brew_java; then
@@ -208,7 +208,7 @@ link_brew_java() {
   java_is_ready
 }
 
-# A Mac with several versions of Java uses the newest one. This makes the terminal use
+# When JAVA_HOME points to an older Java, the terminal keeps using that one. This makes it use
 # Java 25 instead, now and in new windows. The other versions stay installed.
 use_java_25() {
   local home old_home="${JAVA_HOME:-}" old_path="$PATH"
@@ -277,7 +277,7 @@ install_on_ubuntu() {
     apt_install $packages
   fi
 
-  say "Java 25"
+  say "Java 25 or newer"
   if java_is_ready; then ok "already there"; else install_ubuntu_java; fi
 
   say "VS Code"
@@ -325,7 +325,7 @@ install_ubuntu_java() {
   fi
   hash -r
   if java_is_ready; then return; fi
-  # This computer uses another version of Java. Pick 25. The other one stays installed.
+  # This computer uses an older version of Java. Pick 25. The other one stays installed.
   for tool in java javac; do
     name="$(ls -d /usr/lib/jvm/*25*/bin/$tool 2>/dev/null | head -n 1)"
     if [ -n "$name" ]; then sudo update-alternatives --set "$tool" "$name"; fi
@@ -373,11 +373,11 @@ check() {
   if java_is_ready; then
     ok "Java $JAVA_FOUND compiles and runs a program"
   elif [ -n "$JAVA_FOUND" ]; then
-    missing java "Java: this terminal uses version $JAVA_FOUND, and the course needs Java 25"
+    missing java "Java: this terminal uses version $JAVA_FOUND, and the course needs Java 25 or newer"
   elif java_is_installed; then
     missing java "Java: it is there, but it is very old or does not work ($(command -v javac)${JAVA_HOME:+, JAVA_HOME is $JAVA_HOME})"
   else
-    missing java "Java 25${JAVA_HOME:+ (JAVA_HOME is $JAVA_HOME)}"
+    missing java "Java 25 or newer${JAVA_HOME:+ (JAVA_HOME is $JAVA_HOME)}"
   fi
 
   if gh --version >/dev/null 2>&1; then ok "$(gh --version | head -n 1)"; else missing gh "The GitHub command line tool"; fi
