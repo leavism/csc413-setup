@@ -211,15 +211,17 @@ link_brew_java() {
 # A Mac with several versions of Java uses the newest one. This makes the terminal use
 # Java 25 instead, now and in new windows. The other versions stay installed.
 use_java_25() {
-  local home old_home="${JAVA_HOME:-}" old_path="$PATH"
+  local home old_home="${JAVA_HOME:-}" old_path="$PATH" file="$HOME/.zshrc"
+  # A student's own JAVA_HOME is usually in .zshrc, which is read last, so this has to go below it.
+  case "$SHELL" in */bash) file="$PROFILE" ;; esac
   for home in "$MAC_JAVAS"/*25*.jdk/Contents/Home; do
     [ -x "$home/bin/javac" ] || continue
     export JAVA_HOME="$home" PATH="$home/bin:$old_path"
     hash -r
     if java_is_ready; then
-      if ! grep -qsF "$home" "$PROFILE"; then
-        { printf '\n# CSC 413 uses Java 25\nexport JAVA_HOME="%s"\nexport PATH="$JAVA_HOME/bin:$PATH"\n' "$home" >> "$PROFILE"; } 2>/dev/null ||
-          echo "  Could not change $PROFILE, so a new window may use the other Java again."
+      if ! grep -qsF "$home" "$file"; then
+        { printf '\n# CSC 413 uses Java 25\nexport JAVA_HOME="%s"\nexport PATH="$JAVA_HOME/bin:$PATH"\n' "$home" >> "$file"; } 2>/dev/null ||
+          echo "  Could not change $file, so a new window may use the other Java again."
       fi
       return 0
     fi
@@ -308,8 +310,8 @@ install_ubuntu_java() {
   name="$(linux_info UBUNTU_CODENAME)"
   key="$(mktemp)" || return
   if ! has_java_25_files &&
-    curl -fsL -m 30 -o /dev/null "$site/deb/dists/$name/Release" &&
-    curl -fsL -m 30 -o "$key" "$site/api/gpg/key/public"; then
+    curl -fsL --retry 3 --retry-all-errors -m 30 -o /dev/null "$site/deb/dists/$name/Release" &&
+    curl -fsL --retry 3 --retry-all-errors -m 30 -o "$key" "$site/api/gpg/key/public"; then
     sudo install -m 644 "$key" /usr/share/keyrings/adoptium.asc
     echo "deb [signed-by=/usr/share/keyrings/adoptium.asc] $site/deb $name main" |
       sudo tee /etc/apt/sources.list.d/adoptium.list >/dev/null
@@ -336,7 +338,7 @@ install_ubuntu_java() {
 install_ubuntu_code() {
   local key
   key="$(mktemp)" || return
-  if curl -fsL -m 30 https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > "$key" && [ -s "$key" ]; then
+  if curl -fsL --retry 3 --retry-all-errors -m 30 https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > "$key" && [ -s "$key" ]; then
     sudo install -m 644 "$key" /usr/share/keyrings/microsoft.gpg
     printf '%s\n' "Types: deb" "URIs: https://packages.microsoft.com/repos/code" "Suites: stable" \
       "Components: main" "Architectures: amd64,arm64,armhf" "Signed-By: /usr/share/keyrings/microsoft.gpg" |
@@ -353,7 +355,7 @@ install_ubuntu_gh() {
   name="gh_${GH_VERSION}_linux_$(dpkg --print-architecture).deb"
   dir="$(mktemp -d)" || return
   chmod 755 "$dir"
-  curl -fsSL -o "$dir/$name" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${name}" &&
+  curl -fsSL --retry 3 --retry-all-errors -o "$dir/$name" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${name}" &&
     apt_install "$dir/$name"
   rm -rf "$dir"
 }
