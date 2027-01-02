@@ -27,7 +27,7 @@ jobs:
           grep -q 'CSC413 READY github=octocat system=mac-by-hand java=25' log
       - name: Maven from its zip
         run: |
-          curl -fL -o ~/Downloads/maven.zip https://archive.apache.org/dist/maven/maven-3/3.9.11/binaries/apache-maven-3.9.11-bin.zip
-          unzip -q ~/Downloads/maven.zip -d ~
-          echo 'export PATH="$HOME/apache-maven-3.9.11/bin:$PATH"' >> ~/.zshrc
+          curl -fL -o ~/Downloads/maven.zip https://archive.apache.org/dist/maven/maven-3/3.10.3/binaries/apache-maven-3.10.3-bin.zip
+          unzip -q ~/Downloads/maven.zip -d ~/
+          echo 'export PATH="$HOME/apache-maven-3.10.3/bin:$PATH"' >> ~/.zshrc
           $WINDOW 'mvn -version'
