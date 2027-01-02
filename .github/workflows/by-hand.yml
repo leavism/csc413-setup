@@ -1,0 +1,33 @@
+name: Try the by-hand commands for Intel Macs
+on:
+  push:
+    branches: [test-setup-scripts]
+permissions:
+  contents: read
+jobs:
+  intel:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    env:
+      WINDOW: env -i HOME=/Users/runner USER=runner SHELL=/bin/zsh TERM=xterm /bin/zsh -l -i -c
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo mv /usr/local/Homebrew /usr/local/Homebrew-away
+          sudo rm -f /usr/local/bin/brew /usr/local/bin/gh
+          sudo rm -rf /Library/Java/JavaVirtualMachines/*
+          rm -f ~/.zprofile ~/.zshrc ~/.zshenv ~/.zlogin
+      - run: |
+          curl -fL -o ~/Downloads/java.pkg https://api.adoptium.net/v3/installer/latest/25/ga/mac/x64/jdk/hotspot/normal/eclipse
+          sudo installer -pkg ~/Downloads/java.pkg -target /
+          curl -fL -o ~/Downloads/gh.pkg https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_universal.pkg
+          sudo installer -pkg ~/Downloads/gh.pkg -target /
+      - run: |
+          echo octocat | $WINDOW "$(cat by-hand-check.zsh)" | tee log
+          grep -q 'CSC413 READY github=octocat system=mac-by-hand java=25' log
+      - name: Maven from its zip
+        run: |
+          curl -fL -o ~/Downloads/maven.zip https://archive.apache.org/dist/maven/maven-3/3.9.11/binaries/apache-maven-3.9.11-bin.zip
+          unzip -q ~/Downloads/maven.zip -d ~
+          echo 'export PATH="$HOME/apache-maven-3.9.11/bin:$PATH"' >> ~/.zshrc
+          $WINDOW 'mvn -version'
