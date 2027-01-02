@@ -101,6 +101,8 @@ jobs:
           - { name: 'macOS 26 (Apple chip)', os: macos-26, java: Java 24 in .zshrc }
           - { name: 'macOS 15 (Apple chip)', os: macos-15, java: no Java }
           - { name: 'macOS 26 (Intel chip)', os: macos-26-intel, java: no Java }
+          - { name: 'macOS 26 (Intel chip)', os: macos-26-intel, java: Java 24 }
+          - { name: 'macOS 26 (Intel chip)', os: macos-26-intel, java: Java 26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -114,8 +116,16 @@ jobs:
           for folder in /opt/homebrew /usr/local/Homebrew; do
             if [ -d "$folder" ]; then sudo mv "$folder" "$folder-away"; fi
           done
-          sudo rm -f /usr/local/bin/brew /usr/local/bin/gh /usr/local/bin/code
+          sudo rm -f /usr/local/bin/brew /usr/local/bin/gh /usr/local/bin/code /usr/local/bin/git
           sudo rm -rf /Library/Java/JavaVirtualMachines/*
+          # Homebrew brings Apple's tools, and Git with them. An Intel Mac has to get them without it.
+          if [ "$(uname -m)" = x86_64 ]; then
+            sudo mkdir /Applications/away
+            sudo mv /Applications/Xcode*.app /Applications/away/
+            sudo rm -rf /Library/Developer/CommandLineTools
+            sudo xcode-select --reset
+            if xcode-select -p; then echo "Apple's tools are still here"; exit 1; fi
+          fi
           rm -f ~/.zprofile ~/.zshrc ~/.zshenv ~/.zlogin
           $WINDOW '
             for tool in brew gh code; do if command -v $tool; then echo "$tool is still here"; exit 1; fi; done
@@ -124,7 +134,9 @@ jobs:
         if: matrix.java != 'no Java'
         run: |
           number=$(echo "${{ matrix.java }}" | cut -d' ' -f2)
-          curl -fsSL -o /tmp/java.pkg "https://api.adoptium.net/v3/installer/latest/$number/ga/mac/aarch64/jdk/hotspot/normal/eclipse"
+          chip=aarch64
+          if [ "$(uname -m)" = x86_64 ]; then chip=x64; fi
+          curl -fsSL -o /tmp/java.pkg "https://api.adoptium.net/v3/installer/latest/$number/ga/mac/$chip/jdk/hotspot/normal/eclipse"
           sudo installer -pkg /tmp/java.pkg -target /
           if [ "${{ matrix.java }}" = 'Java 24 in .zshrc' ]; then
             echo 'export JAVA_HOME=$(/usr/libexec/java_home -v 24)' >> ~/.zshrc

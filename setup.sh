@@ -121,33 +121,23 @@ ask_github_name() {
 
 # ---- Installing on a Mac ----
 
-install_on_mac() {
-  export HOMEBREW_NO_ASK=1 HOMEBREW_NO_ENV_HINTS=1
+# Homebrew no longer installs on Intel Macs. Those get every tool straight from its maker.
+uses_brew() { case "$SYSTEM" in mac-intel*) return 1 ;; esac; }
 
-  local brew_on_path=no
-  if have brew; then brew_on_path=yes; fi
-  say "Homebrew, the program that installs the others"
-  if load_brew; then
-    ok "already there"
-  else
-    echo "  Installing it. It asks for the password of this Mac, and for the RETURN key."
-    echo "  Nothing appears while you type the password. That is normal."
-    echo "  This is the longest step. It can stay quiet for several minutes."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-    if ! load_brew; then
-      echo "  Homebrew did not install, so nothing else can be installed either."
-      return
-    fi
-  fi
-  # New terminals have to find Homebrew too.
+install_on_mac() {
+  # New terminals read this file.
   PROFILE="$HOME/.zprofile"
   case "$SHELL" in */bash) PROFILE="$HOME/.bash_profile" ;; esac
-  if [ "$brew_on_path" = no ] && ! grep -qs 'brew shellenv' "$PROFILE"; then
-    printf '\neval "$(%s/bin/brew shellenv)"\n' "$(brew --prefix)" >> "$PROFILE"
+
+  if uses_brew; then
+    install_homebrew || return
+  else
+    echo
+    echo "It asks for the password of this Mac. Nothing appears while you type it. That is normal."
   fi
 
   say "Git"
-  if git --version >/dev/null 2>&1; then ok "already there"; else brew install git; fi
+  if has_git; then ok "already there"; elif uses_brew; then brew install git; else install_apple_tools; fi
 
   say "Java 25 or newer"
   if java_is_ready; then
@@ -158,7 +148,9 @@ install_on_mac() {
     ok "already there, and now the terminal uses it"
   else
     echo "  This step may ask for the password of this Mac again."
-    if brew list --cask temurin@25 >/dev/null 2>&1; then
+    if ! uses_brew; then
+      install_java_package
+    elif brew list --cask temurin@25 >/dev/null 2>&1; then
       # Homebrew remembers this one, but it does not work. A plain install would skip it.
       brew reinstall --cask temurin@25
     else
@@ -174,12 +166,12 @@ install_on_mac() {
   elif [ "$WANT_CODE" = no ]; then
     ok "skipped, as you chose"
   else
-    brew install --cask visual-studio-code
+    if uses_brew; then brew install --cask visual-studio-code; else install_code_app; fi
     find_code
   fi
   # Installed by hand, VS Code has no command for the terminal. Git opens VS Code with that command.
   if [ -n "$CODE" ] && ! have code; then
-    ln -sf "$CODE" "$(brew --prefix)/bin/code" && hash -r
+    put_in_bin ln -sf "$CODE" code
   fi
 
   if [ -n "$CODE" ]; then
@@ -195,9 +187,91 @@ install_on_mac() {
   fi
 }
 
+install_homebrew() {
+  export HOMEBREW_NO_ASK=1 HOMEBREW_NO_ENV_HINTS=1
+
+  local brew_on_path=no
+  if have brew; then brew_on_path=yes; fi
+  say "Homebrew, the program that installs the others"
+  if load_brew; then
+    ok "already there"
+  else
+    echo "  Installing it. It asks for the password of this Mac, and for the RETURN key."
+    echo "  Nothing appears while you type the password. That is normal."
+    echo "  This is the longest step. It can stay quiet for several minutes."
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    if ! load_brew; then
+      echo "  Homebrew did not install, so nothing else can be installed either."
+      return 1
+    fi
+  fi
+  # New terminals have to find Homebrew too.
+  if [ "$brew_on_path" = no ] && ! grep -qs 'brew shellenv' "$PROFILE"; then
+    printf '\neval "$(%s/bin/brew shellenv)"\n' "$(brew --prefix)" >> "$PROFILE"
+  fi
+  return 0
+}
+
+# Puts a command where every terminal finds it: put_in_bin cp FILE NAME, or put_in_bin ln -sf FILE NAME
+put_in_bin() {
+  local name="${*: -1}"
+  set -- "${@:1:$#-1}"
+  if uses_brew; then
+    "$@" "$(brew --prefix)/bin/$name"
+  else
+    sudo mkdir -p /usr/local/bin && sudo "$@" "/usr/local/bin/$name"
+  fi
+  hash -r
+}
+
+# Every Mac has a file called git. Without Apple's tools, it only opens a window that offers them.
+has_git() {
+  if [ -x /usr/bin/xcode-select ] && [ "$(command -v git)" = /usr/bin/git ]; then
+    xcode-select -p >/dev/null 2>&1 || return 1
+  fi
+  git --version >/dev/null 2>&1
+}
+
+# Git comes with Apple's Command Line Tools. Apple's updater only lists them while this file exists.
+install_apple_tools() {
+  local flag="/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress" name
+  echo "  Installing Apple's Command Line Tools, which Git is part of. It can stay quiet for several minutes."
+  touch "$flag"
+  name="$(softwareupdate -l 2>/dev/null | sed -n 's/^.*Label: \(Command Line Tools.*\)$/\1/p' | sort | tail -n 1)"
+  if [ -n "$name" ]; then sudo softwareupdate -i "$name"; fi
+  rm -f "$flag"
+  hash -r
+  if ! has_git; then
+    xcode-select --install
+    echo "  A window asks whether to install the command line developer tools. Click Install."
+    echo "  When that is finished, run the same command again."
+  fi
+}
+
+# Temurin's own installer, the same one that Homebrew uses.
+install_java_package() {
+  local dir
+  dir="$(mktemp -d)" || return
+  curl -fsSL --retry 3 -o "$dir/java.pkg" \
+    https://api.adoptium.net/v3/installer/latest/25/ga/mac/x64/jdk/hotspot/normal/eclipse &&
+    sudo installer -pkg "$dir/java.pkg" -target /
+  rm -rf "$dir"
+}
+
+install_code_app() {
+  local dir
+  dir="$(mktemp -d)" || return
+  echo "  This is a big download, so it can stay quiet for a few minutes."
+  curl -fsSL --retry 3 -o "$dir/code.zip" https://update.code.visualstudio.com/latest/darwin/stable &&
+    ditto -xk "$dir/code.zip" "$dir" &&
+    mv "$dir/Visual Studio Code.app" /Applications/
+  rm -rf "$dir"
+}
+
 # Homebrew's own openjdk@25 stays hidden from the terminal until it is linked like this.
 link_brew_java() {
   local jdk
+  have brew || return 1
   jdk="$(brew --prefix)/opt/openjdk@25/libexec/openjdk.jdk"
   [ -d "$jdk" ] || return 1
   echo "  Homebrew's openjdk@25 is on this Mac, but the terminal cannot find it yet. Linking it."
@@ -232,7 +306,7 @@ use_java_25() {
   return 1
 }
 
-# Straight from GitHub, because Homebrew has no finished copy for Intel Macs or for macOS 14 and older.
+# Straight from GitHub, because Homebrew has no finished copy for macOS 14 and older.
 # On those it would build gh from its source code, which is slow and can fail.
 install_gh() {
   local dir name chip="arm64"
@@ -241,7 +315,7 @@ install_gh() {
   dir="$(mktemp -d)" || return
   curl -fsSL -o "$dir/gh.zip" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${name}.zip" &&
     unzip -q "$dir/gh.zip" -d "$dir" &&
-    cp "$dir/$name/bin/gh" "$(brew --prefix)/bin/gh"
+    put_in_bin cp "$dir/$name/bin/gh" gh
   rm -rf "$dir"
 }
 
@@ -366,11 +440,11 @@ check() {
   hash -r
   say "Checking everything"
 
-  if [ "${SYSTEM#mac}" != "$SYSTEM" ]; then
+  if [ "${SYSTEM#mac}" != "$SYSTEM" ] && uses_brew; then
     if have brew; then ok "Homebrew"; else missing homebrew "Homebrew"; fi
   fi
 
-  if git --version >/dev/null 2>&1; then ok "$(git --version)"; else missing git "Git"; fi
+  if has_git; then ok "$(git --version)"; else missing git "Git"; fi
 
   if java_is_ready; then
     ok "Java $JAVA_FOUND compiles and runs a program"
